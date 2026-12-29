@@ -5,13 +5,35 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   CHEIP_APK_KEY: ${{ secrets.CHEIP_APK_KEY }}
   PMOS_PASSWORD: "147147"
 
 jobs:
-  shell-aarch64:
+  check_shell:
+    runs-on: ubuntu-24.04
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+    steps:
+      - name: Look for an existing shell artifact
+        id: find
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          RID=$(gh api "repos/${{ github.repository }}/actions/artifacts?name=sky-shell-aarch64&per_page=100" \
+            --jq '[.artifacts[] | select(.expired == false)] | sort_by(.created_at) | reverse | .[0].workflow_run.id // empty' 2>/dev/null || true)
+          echo "run_id=$RID" >> "$GITHUB_OUTPUT"
+          if [ -n "$RID" ]; then
+            echo "Using existing sky-shell-aarch64 from run $RID (skipping shell build)"
+          else
+            echo "No existing sky-shell-aarch64 artifact: shell will be built"
+          fi
+
+  shell_aarch64:
+    needs: [check_shell]
+    if: needs.check_shell.outputs.run_id == ''
     runs-on: ubuntu-24.04
     timeout-minutes: 180
     env:
@@ -48,10 +70,11 @@ jobs:
         with:
           name: sky-shell-aarch64
           path: cheip-shell-aarch64
-          retention-days: 3
+          retention-days: 30
 
   image:
-    needs: [shell-aarch64]
+    needs: [check_shell, shell_aarch64]
+    if: always() && needs.check_shell.result == 'success' && (needs.shell_aarch64.result == 'success' || needs.shell_aarch64.result == 'skipped')
     runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
@@ -62,7 +85,19 @@ jobs:
 
       - uses: actions/checkout@v4
 
-      - uses: actions/download-artifact@v4
+      - name: Download shell from previous run
+        if: needs.check_shell.outputs.run_id != ''
+        uses: actions/download-artifact@v4
+        with:
+          name: sky-shell-aarch64
+          path: prebuilt/
+          run-id: ${{ needs.check_shell.outputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          repository: ${{ github.repository }}
+
+      - name: Download shell from this run
+        if: needs.check_shell.outputs.run_id == ''
+        uses: actions/download-artifact@v4
         with:
           name: sky-shell-aarch64
           path: prebuilt/
@@ -135,6 +170,14 @@ jobs:
           set -e
           mkdir -p "$APORTS/cheip"
           cp -r packaging/cheip-shell packaging/postmarketos-ui-cheip "$APORTS/cheip/"
+          # crossdirect's gcc cannot find cc1 on this runner when compiling
+          # the small gpuflip.c helper; !pmb:crossdirect makes pmbootstrap
+          # build cheip-shell in QEMU mode. The Rust shell itself is already
+          # the prebuilt binary, so only gpuflip.c gets compiled.
+          sed -i 's/^options="net"$/options="net !pmb:crossdirect"/' \
+            "$APORTS/cheip/cheip-shell/APKBUILD"
+          grep -q '^options="net !pmb:crossdirect"' "$APORTS/cheip/cheip-shell/APKBUILD" \
+            || { echo "::error::could not patch cheip-shell options"; exit 1; }
           git archive --format=tar.gz --prefix="cheip-os-$VER/" \
             -o "$APORTS/cheip/cheip-shell/cheip-os-$VER.tar.gz" HEAD
           cp keys/cheip-os.rsa.pub "$APORTS/cheip/postmarketos-ui-cheip/"
@@ -152,15 +195,8 @@ jobs:
           for pk in cheip-shell postmarketos-ui-cheip; do
             pmbootstrap checksum "$pk" || { echo "::error::checksum $pk"; tail -n 60 "$WORK/log.txt"; exit 1; }
           done
-          pmbootstrap build --arch aarch64 postmarketos-ui-cheip \
-            || { sleep 60; pmbootstrap build --arch aarch64 postmarketos-ui-cheip; } \
-            || { tail -n 120 "$WORK/log.txt"; exit 1; }
-          # crossdirect's gcc wrapper fails on this runner ("cannot execute
-          # 'cc1'") when compiling the small gpuflip.c helper. --no-cross
-          # builds cheip-shell in QEMU mode instead; the Rust shell itself is
-          # the prebuilt binary, so only gpuflip.c is compiled.
-          pmbootstrap --no-cross build --arch aarch64 cheip-shell \
-            || { sleep 60; pmbootstrap --no-cross build --arch aarch64 cheip-shell; } \
+          pmbootstrap build --arch aarch64 cheip-shell postmarketos-ui-cheip \
+            || { sleep 60; pmbootstrap build --arch aarch64 cheip-shell postmarketos-ui-cheip; } \
             || { tail -n 120 "$WORK/log.txt"; exit 1; }
 
       - name: Device kernel and image
