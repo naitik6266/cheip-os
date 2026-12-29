@@ -152,8 +152,15 @@ jobs:
           for pk in cheip-shell postmarketos-ui-cheip; do
             pmbootstrap checksum "$pk" || { echo "::error::checksum $pk"; tail -n 60 "$WORK/log.txt"; exit 1; }
           done
-          pmbootstrap build --arch aarch64 cheip-shell postmarketos-ui-cheip \
-            || { sleep 60; pmbootstrap build --arch aarch64 cheip-shell postmarketos-ui-cheip; } \
+          pmbootstrap build --arch aarch64 postmarketos-ui-cheip \
+            || { sleep 60; pmbootstrap build --arch aarch64 postmarketos-ui-cheip; } \
+            || { tail -n 120 "$WORK/log.txt"; exit 1; }
+          # crossdirect's gcc wrapper fails on this runner ("cannot execute
+          # 'cc1'") when compiling the small gpuflip.c helper. --no-cross
+          # builds cheip-shell in QEMU mode instead; the Rust shell itself is
+          # the prebuilt binary, so only gpuflip.c is compiled.
+          pmbootstrap --no-cross build --arch aarch64 cheip-shell \
+            || { sleep 60; pmbootstrap --no-cross build --arch aarch64 cheip-shell; } \
             || { tail -n 120 "$WORK/log.txt"; exit 1; }
 
       - name: Device kernel and image
