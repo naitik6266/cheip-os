@@ -1,239 +1,194 @@
 name: Build Cheip OS for xiaomi-sky (full image)
 
-     on:
-       workflow_dispatch:
+on:
+  workflow_dispatch:
 
-     permissions:
-       contents: read
+permissions:
+  contents: read
 
-     env:
-       CHEIP_APK_KEY: ${{ secrets.CHEIP_APK_KEY }}
-       PMOS_PASSWORD: "147147"
+env:
+  CHEIP_APK_KEY: ${{ secrets.CHEIP_APK_KEY }}
+  PMOS_PASSWORD: "147147"
 
-     jobs:
-       shell-aarch64:
-         runs-on: ubuntu-24.04
-         timeout-minutes: 180
-         env:
-           CHEIP_ARCH: aarch64
-           CHEIP_FEATURES: device
-         steps:
-           - uses: actions/checkout@v4
+jobs:
+  shell-aarch64:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      CHEIP_ARCH: aarch64
+      CHEIP_FEATURES: device
+    steps:
+      - uses: actions/checkout@v4
 
-           - name: Version
-             run: |
-               VER="$(tr -d ' \n' < RELEASE)"
-               sed -i "0,/^version = .*/s//version = \"$VER\"/"
-     shell/Cargo.toml
+      - name: Version
+        run: |
+          VER="$(tr -d ' \n' < RELEASE)"
+          sed -i "0,/^version = .*/s//version = \"$VER\"/" shell/Cargo.toml
 
-           - name: Alpine edge aarch64 sysroot
-             run: sh scripts/cross-sysroot.sh "$PWD/sysroot"
+      - name: Alpine edge aarch64 sysroot
+        run: sh scripts/cross-sysroot.sh "$PWD/sysroot"
 
-           - uses: dtolnay/rust-toolchain@stable
-             with:
-               targets: aarch64-unknown-linux-musl
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-unknown-linux-musl
 
-           - uses: Swatinem/rust-cache@v2
-             with:
-               prefix-key: v2-u2404
-               workspaces: shell
-               shared-key: aarch64-release
+      - uses: Swatinem/rust-cache@v2
+        with:
+          prefix-key: v2-u2404
+          workspaces: shell
+          shared-key: aarch64-release
 
-           - name: Build cheip-shell
-             env:
-               TG_API_ID: ${{ secrets.TG_API_ID }}
-               TG_API_HASH: ${{ secrets.TG_API_HASH }}
-             run: sh scripts/cross-shell.sh sysroot cheip-shell-
-     aarch64 strip
+      - name: Build cheip-shell
+        env:
+          TG_API_ID: ${{ secrets.TG_API_ID }}
+          TG_API_HASH: ${{ secrets.TG_API_HASH }}
+        run: sh scripts/cross-shell.sh sysroot cheip-shell-aarch64 strip
 
-           - uses: actions/upload-artifact@v4
-             with:
-               name: sky-shell-aarch64
-               path: cheip-shell-aarch64
-               retention-days: 3
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sky-shell-aarch64
+          path: cheip-shell-aarch64
+          retention-days: 3
 
-       image:
-         needs: [shell-aarch64]
-         runs-on: ubuntu-24.04
-         timeout-minutes: 300
-         steps:
-           - name: Free disk space
-             run: |
-               sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/
-     lib/android /opt/hostedtoolcache/CodeQL
-               df -h /
+  image:
+    needs: [shell-aarch64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 300
+    steps:
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL
+          df -h /
 
-           - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-           - uses: actions/download-artifact@v4
-             with:
-               name: sky-shell-aarch64
-               path: prebuilt/
+      - uses: actions/download-artifact@v4
+        with:
+          name: sky-shell-aarch64
+          path: prebuilt/
 
-           - name: Version and the shell in the source
-             env:
-               GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-             run: |
-               set -e
-               DEV=xiaomi-sky
-               PMDEV=xiaomi-sky
-               VER="$(tr -d ' \n' < RELEASE)"
-               {
-                 echo "DEV=$DEV"
-                 echo "PMDEV=$PMDEV"
-                 echo "VER=$VER"
-               } >> "$GITHUB_ENV"
-               sed -i "0,/^version = .*/s//version = \"$VER\"/"
-     shell/Cargo.toml
-               sed -i "s/^pkgver=.*/pkgver=$VER/" packaging/cheip-
-     shell/APKBUILD packaging/postmarketos-ui-cheip/APKBUILD
-               (cd shell && cargo metadata --format-version 1 > /
-     dev/null)
-               chmod 755 prebuilt/cheip-shell-aarch64
-               git add -f prebuilt/cheip-shell-aarch64
-               if gh release download shell-dev -R cheipstudio-cmyk/
-     cheip-os \
-                   -p "cheip-calls-aarch64.tar.gz" -p "cheip-calls-
-     aarch64.tar.gz.sha256" \
-                   -D prebuilt --clobber 2>/dev/null \
-                   && (cd prebuilt && sha256sum -c cheip-calls-
-     aarch64.tar.gz.sha256); then
-                 git add -f prebuilt/cheip-calls-aarch64.tar.gz
-               else
-                 echo "::warning::no call engine for aarch64"
-               fi
-               git -c user.name=ci -c user.email=ci@cheipstudio.org
-     commit -qam "release $VER"
+      - name: Version and the shell in the source
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -e
+          DEV=xiaomi-sky
+          PMDEV=xiaomi-sky
+          VER="$(tr -d ' \n' < RELEASE)"
+          {
+            echo "DEV=$DEV"
+            echo "PMDEV=$PMDEV"
+            echo "VER=$VER"
+          } >> "$GITHUB_ENV"
+          sed -i "0,/^version = .*/s//version = \"$VER\"/" shell/Cargo.toml
+          sed -i "s/^pkgver=.*/pkgver=$VER/" packaging/cheip-shell/APKBUILD packaging/postmarketos-ui-cheip/APKBUILD
+          (cd shell && cargo metadata --format-version 1 > /dev/null)
+          chmod 755 prebuilt/cheip-shell-aarch64
+          git add -f prebuilt/cheip-shell-aarch64
+          if gh release download shell-dev -R cheipstudio-cmyk/cheip-os \
+              -p "cheip-calls-aarch64.tar.gz" -p "cheip-calls-aarch64.tar.gz.sha256" \
+              -D prebuilt --clobber 2>/dev/null \
+              && (cd prebuilt && sha256sum -c cheip-calls-aarch64.tar.gz.sha256); then
+            git add -f prebuilt/cheip-calls-aarch64.tar.gz
+          else
+            echo "::warning::no call engine for aarch64"
+          fi
+          git -c user.name=ci -c user.email=ci@cheipstudio.org commit -qam "release $VER"
 
-           - name: Install pmbootstrap
-             run: |
-               set -e
-               sudo apt-get update -qq
-               sudo apt-get install -y -qq git openssl python3
-     kpartx xz-utils qemu-user-static
-               git clone --depth 1 https://gitlab.postmarketos.org/
-     postmarketOS/pmbootstrap.git "$HOME/pmbootstrap"
-               python3 tools/patch_pmbootstrap.py "$HOME/
-     pmbootstrap"
-               mkdir -p "$HOME/.local/bin"
-               ln -sf "$HOME/pmbootstrap/pmbootstrap.py" "$HOME/.
-     local/bin/pmbootstrap"
-               echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-               export PATH="$HOME/.local/bin:$PATH"
-               sudo modprobe loop || true
-               yes "" | pmbootstrap init || true
-               pmbootstrap config user cheip
-               pmbootstrap config hostname cheip-os
-               echo "WORK=$(pmbootstrap config work)" >>
-     "$GITHUB_ENV"
-               echo "APORTS=$(pmbootstrap config aports)" >>
-     "$GITHUB_ENV"
+      - name: Install pmbootstrap
+        run: |
+          set -e
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq git openssl python3 kpartx xz-utils qemu-user-static
+          git clone --depth 1 https://gitlab.postmarketos.org/postmarketOS/pmbootstrap.git "$HOME/pmbootstrap"
+          python3 tools/patch_pmbootstrap.py "$HOME/pmbootstrap"
+          mkdir -p "$HOME/.local/bin"
+          ln -sf "$HOME/pmbootstrap/pmbootstrap.py" "$HOME/.local/bin/pmbootstrap"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+          export PATH="$HOME/.local/bin:$PATH"
+          sudo modprobe loop || true
+          yes "" | pmbootstrap init || true
+          pmbootstrap config user cheip
+          pmbootstrap config hostname cheip-os
+          echo "WORK=$(pmbootstrap config work)" >> "$GITHUB_ENV"
+          echo "APORTS=$(pmbootstrap config aports)" >> "$GITHUB_ENV"
 
-           - name: Signing key
-             run: |
-               set -e
-               mkdir -p "$WORK/config_abuild" "$WORK/
-     config_apk_keys"
-               if [ -z "$CHEIP_APK_KEY" ]; then
-                 echo "::warning::CHEIP_APK_KEY secret missing:
-     using a throwaway signing key"
-                 openssl genrsa -out /tmp/tmp.rsa 2048
-                 openssl rsa -in /tmp/tmp.rsa -pubout -out keys/
-     cheip-os.rsa.pub
-                 CHEIP_APK_KEY="$(cat /tmp/tmp.rsa)"
-               fi
-               printf '%s\n' "$CHEIP_APK_KEY" > "$WORK/
-     config_abuild/cheip-os.rsa"
-               cp keys/cheip-os.rsa.pub "$WORK/config_abuild/cheip-
-     os.rsa.pub"
-               cp keys/cheip-os.rsa.pub "$WORK/config_apk_keys/
-     cheip-os.rsa.pub"
-               echo 'PACKAGER_PRIVKEY="/home/pmos/.abuild/cheip-os.
-     rsa"' > "$WORK/config_abuild/abuild.conf"
-               chmod 600 "$WORK/config_abuild/cheip-os.rsa"
-               sudo chown -R 12345:12345 "$WORK/config_abuild"
+      - name: Signing key
+        run: |
+          set -e
+          mkdir -p "$WORK/config_abuild" "$WORK/config_apk_keys"
+          if [ -z "$CHEIP_APK_KEY" ]; then
+            echo "::warning::CHEIP_APK_KEY secret missing: using a throwaway signing key"
+            openssl genrsa -out /tmp/tmp.rsa 2048
+            openssl rsa -in /tmp/tmp.rsa -pubout -out keys/cheip-os.rsa.pub
+            CHEIP_APK_KEY="$(cat /tmp/tmp.rsa)"
+          fi
+          printf '%s\n' "$CHEIP_APK_KEY" > "$WORK/config_abuild/cheip-os.rsa"
+          cp keys/cheip-os.rsa.pub "$WORK/config_abuild/cheip-os.rsa.pub"
+          cp keys/cheip-os.rsa.pub "$WORK/config_apk_keys/cheip-os.rsa.pub"
+          echo 'PACKAGER_PRIVKEY="/home/pmos/.abuild/cheip-os.rsa"' > "$WORK/config_abuild/abuild.conf"
+          chmod 600 "$WORK/config_abuild/cheip-os.rsa"
+          sudo chown -R 12345:12345 "$WORK/config_abuild"
 
-           - name: Cheip OS packages and xiaomi-sky pmaports
-             run: |
-               set -e
-               mkdir -p "$APORTS/cheip"
-               cp -r packaging/cheip-shell packaging/postmarketos-
-     ui-cheip "$APORTS/cheip/"
-               git archive --format=tar.gz --prefix="cheip-os-$VER/"
-     \
-                 -o "$APORTS/cheip/cheip-shell/cheip-os-$VER.tar.gz"
-     HEAD
-               cp keys/cheip-os.rsa.pub "$APORTS/cheip/postmarketos-
-     ui-cheip/"
+      - name: Cheip OS packages and xiaomi-sky pmaports
+        run: |
+          set -e
+          mkdir -p "$APORTS/cheip"
+          cp -r packaging/cheip-shell packaging/postmarketos-ui-cheip "$APORTS/cheip/"
+          git archive --format=tar.gz --prefix="cheip-os-$VER/" \
+            -o "$APORTS/cheip/cheip-shell/cheip-os-$VER.tar.gz" HEAD
+          cp keys/cheip-os.rsa.pub "$APORTS/cheip/postmarketos-ui-cheip/"
 
-               # xiaomi-sky keeps its device packages in devices/
-     xiaomi-sky/pmaports.
-               # Copy them in before selecting the device.
-               mkdir -p "$APORTS/device/testing"
-               rm -rf "$APORTS/device/testing/device-$PMDEV" \
-                      "$APORTS/device/testing/linux-postmarketos-
-     qcom-sm4450" \
-                      "$APORTS/device/testing/firmware-xiaomi-sky"
-               cp -r "devices/$DEV/pmaports/." "$APORTS/device/
-     testing/"
+          # xiaomi-sky keeps its device packages in devices/xiaomi-sky/pmaports.
+          # Copy them in before selecting the device.
+          mkdir -p "$APORTS/device/testing"
+          rm -rf "$APORTS/device/testing/device-$PMDEV" \
+                 "$APORTS/device/testing/linux-postmarketos-qcom-sm4450" \
+                 "$APORTS/device/testing/firmware-xiaomi-sky"
+          cp -r "devices/$DEV/pmaports/." "$APORTS/device/testing/"
 
-               pmbootstrap config device "$PMDEV"
-               pmbootstrap config ui cheip
-               for pk in cheip-shell postmarketos-ui-cheip; do
-                 pmbootstrap checksum "$pk" || { echo "::error::
-     checksum $pk"; tail -n 60 "$WORK/log.txt"; exit 1; }
-               done
-               pmbootstrap build --arch aarch64 cheip-shell
-     postmarketos-ui-cheip \
-                 || { sleep 60; pmbootstrap build --arch aarch64
-     cheip-shell postmarketos-ui-cheip; } \
-                 || { tail -n 120 "$WORK/log.txt"; exit 1; }
+          pmbootstrap config device "$PMDEV"
+          pmbootstrap config ui cheip
+          for pk in cheip-shell postmarketos-ui-cheip; do
+            pmbootstrap checksum "$pk" || { echo "::error::checksum $pk"; tail -n 60 "$WORK/log.txt"; exit 1; }
+          done
+          pmbootstrap build --arch aarch64 cheip-shell postmarketos-ui-cheip \
+            || { sleep 60; pmbootstrap build --arch aarch64 cheip-shell postmarketos-ui-cheip; } \
+            || { tail -n 120 "$WORK/log.txt"; exit 1; }
 
-           - name: Device kernel and image
-             run: |
-               set -e
-               mkdir -p out
-               # Remove the pre-copied copies so build.sh copies its
-     own cleanly.
-               rm -rf "$APORTS/device/testing/device-$PMDEV" \
-                      "$APORTS/device/testing/linux-postmarketos-
-     qcom-sm4450" \
-                      "$APORTS/device/testing/firmware-xiaomi-sky"
-               sh "devices/$DEV/build.sh" "$APORTS" "$PWD" || { tail
-     -n 150 "$WORK/log.txt"; exit 1; }
-               pmbootstrap config ui cheip
-               pmbootstrap -y install --zap --password
-     "$PMOS_PASSWORD" || { tail -n 150 "$WORK/log.txt"; exit 1; }
-               EXP=$(mktemp -d)
-               pmbootstrap export "$EXP"
-               cp -L "$EXP/boot.img" out/xiaomi-sky-boot.img
-               cp -L "$EXP/$PMDEV.img" out/xiaomi-sky.img
-               ls -lh out
+      - name: Device kernel and image
+        run: |
+          set -e
+          mkdir -p out
+          # Remove the pre-copied copies so build.sh copies its own cleanly.
+          rm -rf "$APORTS/device/testing/device-$PMDEV" \
+                 "$APORTS/device/testing/linux-postmarketos-qcom-sm4450" \
+                 "$APORTS/device/testing/firmware-xiaomi-sky"
+          sh "devices/$DEV/build.sh" "$APORTS" "$PWD" || { tail -n 150 "$WORK/log.txt"; exit 1; }
+          pmbootstrap config ui cheip
+          pmbootstrap -y install --zap --password "$PMOS_PASSWORD" || { tail -n 150 "$WORK/log.txt"; exit 1; }
+          EXP=$(mktemp -d)
+          pmbootstrap export "$EXP"
+          cp -L "$EXP/boot.img" out/xiaomi-sky-boot.img
+          cp -L "$EXP/$PMDEV.img" out/xiaomi-sky.img
+          ls -lh out
 
-           - name: Compress and checksum
-             run: |
-               set -e
-               cd out
-               xz -T0 -6 -c xiaomi-sky.img > xiaomi-sky.img.xz
-               rm xiaomi-sky.img
-               sha256sum xiaomi-sky-boot.img xiaomi-sky.img.xz >
-     xiaomi-sky.sha256
-               cat xiaomi-sky.sha256
-               ls -lh
+      - name: Compress and checksum
+        run: |
+          set -e
+          cd out
+          xz -T0 -6 -c xiaomi-sky.img > xiaomi-sky.img.xz
+          rm xiaomi-sky.img
+          sha256sum xiaomi-sky-boot.img xiaomi-sky.img.xz > xiaomi-sky.sha256
+          cat xiaomi-sky.sha256
+          ls -lh
 
-           - uses: actions/upload-artifact@v4
-             with:
-               name: xiaomi-sky-cheip-os
-               path: |
-                 out/xiaomi-sky-boot.img
-                 out/xiaomi-sky.img.xz
-                 out/xiaomi-sky.sha256
-               compression-level: 0
-               retention-days: 15
-
-     The build takes roughly 1–2 hours. Download the artifact
-     xiaomi-sky-cheip-os when it finishes; it contains:
-
-     - xiaomi-sky-boot.img
-     - xiaomi-sky.img.xz
-     - xiaomi-sky.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: xiaomi-sky-cheip-os
+          path: |
+            out/xiaomi-sky-boot.img
+            out/xiaomi-sky.img.xz
+            out/xiaomi-sky.sha256
+          compression-level: 0
+          retention-days: 15
